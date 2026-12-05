@@ -74,17 +74,13 @@ room host ~/Music/my-folder --relay <relay endpoint id>
 `http://<relay address>:4443/?name=<that path>`. App listeners can still join
 with the ticket as usual.
 
-**Status:** the relay accepts the room, and a browser connects and receives the
-audio, but it doesn't play yet:
+**Status:** playback works in desktop Chrome, but the relay's built-in viewer page starts muted with no way to unmute it. Tested 2026-12-05 against a local relay at the pinned iroh-live rev:
 
-- The relay's built-in viewer page starts muted and has no unmute button. A
-  muted player doesn't download audio at all.
-- Unmuted from a script, the player in headless Chrome fell further and further
-  behind the audio it had received and played nothing. iroh-live's own test
-  stream did the same, so this may be the test setup or the pre-release web
-  player. It's not yet checked in a regular browser.
+- The browser connects and receives the room. Once unmuted by a click, it plays steadily (the 440 Hz test tone came through, with the FFT peak at 439.5 Hz and steady output over 40 s).
+- The stock viewer creates its player `muted` at volume 0 and has no unmute control. A muted player doesn't fetch audio, so listeners hear nothing. A small patch to iroh-live's viewer adds a Mute/Unmute button, and it was tested the same way. It's waiting to be proposed upstream.
+- With the relay bound to `127.0.0.1`, open the page at `http://127.0.0.1:4443/...`. `localhost` failed to connect in that setup.
 
-The plan is a listening page of our own with a "Tap to listen" button.
+The earlier failure in headless Chrome (playback falling behind) did not happen in a regular browser.
 
 ## How it works
 
