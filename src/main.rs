@@ -10,9 +10,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use iroh::protocol::Router;
+use iroh::{EndpointId, protocol::Router};
 use iroh_live::{
-    BroadcastTicket, EndpointConfig, Node, NodeConfig, layout::LiveLayout,
+    BroadcastTicket, EndpointConfig, Node, NodeConfig, RelayConfig, layout::LiveLayout,
     load_or_create_secret_key,
     media::{
         AudioEncoding, AudioMode, LocalBroadcast, PlayerConfig, SubscriptionExt,
@@ -23,6 +23,9 @@ use iroh_live::{
 mod playlist;
 
 const ROOM: &str = "room";
+const USAGE: &str = "usage:
+  room host <folder> [--in-order] [--relay <relay endpoint id>]
+  room join <ticket>";
 const AUDIO_EXTS: &[&str] = &["mp3", "wav", "flac", "m4a", "aac", "ogg"];
 
 #[tokio::main]
@@ -35,21 +38,30 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("host") => {
-            let folder = args.get(1).context("usage: room host <folder> [--in-order]")?;
+            let folder = args.get(1).context(USAGE)?;
             let shuffle = !args.iter().any(|a| a == "--in-order");
-            host(Path::new(folder), shuffle).await
+            let relay = match args.iter().position(|a| a == "--relay") {
+                Some(i) => Some(
+                    args.get(i + 1)
+                        .context("--relay needs the media relay's endpoint id")?
+                        .parse::<EndpointId>()
+                        .context("that relay endpoint id is not valid")?,
+                ),
+                None => None,
+            };
+            host(Path::new(folder), shuffle, relay).await
         }
         Some("join") => join(args.get(1).context("usage: room join <ticket>")?).await,
         // Diagnostic: prints how much audio arrives in each half second.
         Some("probe") => probe(args.get(1).context("usage: room probe <ticket>")?).await,
         _ => {
-            eprintln!("usage:\n  room host <folder> [--in-order]\n  room join <ticket>");
+            eprintln!("{USAGE}");
             std::process::exit(2);
         }
     }
 }
 
-async fn host(folder: &Path, shuffle: bool) -> Result<()> {
+async fn host(folder: &Path, shuffle: bool, relay: Option<EndpointId>) -> Result<()> {
     let mut tracks = find_tracks(folder)?;
     if tracks.is_empty() {
         bail!("no audio files (mp3, wav, flac, m4a, ogg) in {}", folder.display());
@@ -73,6 +85,18 @@ async fn host(folder: &Path, shuffle: bool) -> Result<()> {
     let ticket = layout.ticket(node.id(), ROOM)?;
     println!("\nShare this to let friends join:\n\n  room join {ticket}\n");
 
+    // Also push the room to a media relay, which serves it to browsers.
+    let link = match relay {
+        Some(relay) => {
+            let link = node.attach_relay(RelayConfig::iroh(relay).with_consume(false))?;
+            let path = format!("live/{}/{ROOM}", node.id());
+            println!("Pushing to media relay {}. Browsers open:\n", relay.fmt_short());
+            println!("  http://<relay address>:4443/?name={path}\n");
+            Some(link)
+        }
+        None => None,
+    };
+
     // One continuous source for the whole playlist, so listeners never lose the track.
     let count = tracks.len();
     let source = playlist::start(tracks, move |i, track| {
@@ -83,6 +107,9 @@ async fn host(folder: &Path, shuffle: bool) -> Result<()> {
 
     tokio::signal::ctrl_c().await?;
     println!("\nclosing the room");
+    if let Some(link) = link {
+        link.detach().await;
+    }
     router.shutdown().await?;
     Ok(())
 }

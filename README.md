@@ -56,6 +56,36 @@ room join <ticket>
 Joining works across networks: iroh punches through NATs and falls back to its
 public relays when it can't connect directly.
 
+## Browser listeners (experimental, not working yet)
+
+A browser can't connect to an iroh endpoint directly, so browser listeners go
+through iroh-live's media relay. The host pushes the room to the relay once, and
+the relay serves every browser:
+
+```sh
+# on a server with UDP and TCP port 4443 open
+iroh-live-relay                      # prints its endpoint id
+
+# on the host
+room host ~/Music/my-folder --relay <relay endpoint id>
+```
+
+`room host` then prints the room's path on the relay. Browsers open
+`http://<relay address>:4443/?name=<that path>`. App listeners can still join
+with the ticket as usual.
+
+**Status:** the relay accepts the room, and a browser connects and receives the
+audio, but it doesn't play yet:
+
+- The relay's built-in viewer page starts muted and has no unmute button. A
+  muted player doesn't download audio at all.
+- Unmuted from a script, the player in headless Chrome fell further and further
+  behind the audio it had received and played nothing. iroh-live's own test
+  stream did the same, so this may be the test setup or the pre-release web
+  player. It's not yet checked in a regular browser.
+
+The plan is a listening page of our own with a "Tap to listen" button.
+
 ## How it works
 
 - The host decodes each track and resamples it to 48 kHz stereo, then feeds the
