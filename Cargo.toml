@@ -1,0 +1,24 @@
+[package]
+name = "listening-room"
+version = "0.1.0"
+edition = "2024"
+description = "Peer-to-peer listening rooms: one host plays a music folder, friends join with a ticket."
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "room"
+path = "src/main.rs"
+
+[dependencies]
+iroh = "1.6"
+iroh-live = { git = "https://github.com/n0-computer/iroh-live", rev = "d30868fb12f5b7ad1da2bf7c77d24a009e4331d7", features = ["full", "file"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+rubato = { version = "5.1", default-features = false }
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "pcm", "wav", "flac", "aac", "isomp4", "vorbis", "ogg"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Same rustls patch as iroh-live's workspace.
+[patch.crates-io]
+rind = { git = "https://github.com/Frando/rind", rev = "554655499c1a66e1b672b4e930272996e038d598" }
+rind-rustls = { git = "https://github.com/Frando/rind", rev = "554655499c1a66e1b672b4e930272996e038d598" }
