@@ -56,7 +56,7 @@ room join <ticket>
 Joining works across networks: iroh punches through NATs and falls back to its
 public relays when it can't connect directly.
 
-## Browser listeners (experimental, not working yet)
+## Browser listeners (experimental)
 
 A browser can't connect to an iroh endpoint directly, so browser listeners go
 through iroh-live's media relay. The host pushes the room to the relay once, and
