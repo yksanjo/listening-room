@@ -25,8 +25,8 @@ tracks **back to back into one continuous audio stream**, encoded as Opus at
 128 kbit/s. Listeners never see a track change, so there's no gap between
 songs and nothing to re-subscribe to.
 
-The cost is that the host does the decode-and-resample work for the whole
-playlist up front, one track at a time, and the playlist loops forever.
+The cost is that the host decodes and resamples on the fly, one track at a
+time, paced to real time, and the playlist loops forever.
 
 ## Pacing the publisher
 

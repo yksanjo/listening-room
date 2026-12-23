@@ -23,9 +23,10 @@ Or build it. You need a recent stable Rust (built with 1.96).
 cargo install --locked --git https://github.com/yksanjo/listening-room
 # or, from a clone:
 cargo build --release   # the binary is target/release/room
+cargo test              # offline tests: resampling, channel mixdown, folder scan, shuffle
 ```
 
-The first build takes several minutes.
+The first build takes several minutes. CI runs the tests and clippy on macOS.
 
 ## Host a room
 

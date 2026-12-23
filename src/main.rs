@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
 async fn host(folder: &Path, shuffle: bool, relay: Option<EndpointId>) -> Result<()> {
     let mut tracks = find_tracks(folder)?;
     if tracks.is_empty() {
-        bail!("no audio files (mp3, wav, flac, m4a, ogg) in {}", folder.display());
+        bail!("no audio files ({}) in {}", AUDIO_EXTS.join(", "), folder.display());
     }
     if shuffle {
         shuffle_in_place(&mut tracks);
@@ -193,4 +193,43 @@ fn shuffle_in_place<T>(items: &mut [T]) {
 
 fn dirs_home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_tracks_walks_subfolders_and_ignores_other_files() {
+        let root = std::env::temp_dir().join(format!("listening-room-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("album/disc 2")).unwrap();
+        for name in ["a.mp3", "album/b.FLAC", "album/disc 2/c.m4a", "cover.jpg", "notes.txt", "album/no-extension"] {
+            std::fs::write(root.join(name), b"").unwrap();
+        }
+        let mut found: Vec<String> = find_tracks(&root)
+            .unwrap()
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, ["a.mp3", "album/b.FLAC", "album/disc 2/c.m4a"]);
+    }
+
+    #[test]
+    fn find_tracks_reports_a_missing_folder() {
+        assert!(find_tracks(Path::new("/definitely/not/a/folder")).is_err());
+    }
+
+    #[test]
+    fn shuffle_keeps_every_track_exactly_once() {
+        let mut items: Vec<u32> = (0..200).collect();
+        shuffle_in_place(&mut items);
+        let mut sorted = items.clone();
+        sorted.sort();
+        assert_eq!(sorted, (0..200).collect::<Vec<_>>());
+        shuffle_in_place(&mut [0u32; 0]);
+        shuffle_in_place(&mut [7u32]);
+    }
 }

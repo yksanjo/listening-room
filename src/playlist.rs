@@ -88,6 +88,15 @@ impl Output {
         }
     }
 
+}
+
+/// Where converted 48 kHz stereo goes. `Output` in the app; a plain buffer in tests.
+trait Sink {
+    /// Takes interleaved stereo samples. Returns false once nobody wants more.
+    fn write(&mut self, samples: &[f32]) -> bool;
+}
+
+impl Sink for Output {
     /// Queues interleaved stereo samples. Returns false once nobody publishes the source.
     fn write(&mut self, samples: &[f32]) -> bool {
         self.pending.extend_from_slice(samples);
@@ -198,7 +207,7 @@ impl Stereo {
     }
 
     /// Adds interleaved samples with `channels` channels.
-    fn push(&mut self, samples: &[f32], channels: usize, out: &mut Output) -> Result<bool> {
+    fn push(&mut self, samples: &[f32], channels: usize, out: &mut impl Sink) -> Result<bool> {
         for frame in samples.chunks_exact(channels) {
             // Mono plays on both sides. Past two channels, keep front left and right.
             let (left, right) = if channels == 1 { (frame[0], frame[0]) } else { (frame[0], frame[1]) };
@@ -209,7 +218,7 @@ impl Stereo {
     }
 
     /// Flushes the end of the track, padded with silence to a whole chunk.
-    fn finish(mut self, out: &mut Output) -> Result<bool> {
+    fn finish(mut self, out: &mut impl Sink) -> Result<bool> {
         if self.resampler.is_some() && !self.input[0].is_empty() {
             let pad = CHUNK - self.input[0].len() % CHUNK;
             for channel in &mut self.input {
@@ -219,7 +228,7 @@ impl Stereo {
         self.drain(out, true)
     }
 
-    fn drain(&mut self, out: &mut Output, all: bool) -> Result<bool> {
+    fn drain(&mut self, out: &mut impl Sink, all: bool) -> Result<bool> {
         let Some(resampler) = self.resampler.as_mut() else {
             // Already 48 kHz: interleave and send.
             let frames = self.input[0].len();
@@ -251,5 +260,103 @@ impl Stereo {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Collects everything written; refuses more once `limit` samples are in.
+    struct Collect {
+        samples: Vec<f32>,
+        limit: usize,
+    }
+
+    impl Collect {
+        fn new() -> Self {
+            Self { samples: Vec::new(), limit: usize::MAX }
+        }
+    }
+
+    impl Sink for Collect {
+        fn write(&mut self, samples: &[f32]) -> bool {
+            self.samples.extend_from_slice(samples);
+            self.samples.len() < self.limit
+        }
+    }
+
+    fn left(s: &[f32]) -> Vec<f32> {
+        s.iter().step_by(2).copied().collect()
+    }
+
+    fn right(s: &[f32]) -> Vec<f32> {
+        s.iter().skip(1).step_by(2).copied().collect()
+    }
+
+    #[test]
+    fn mono_at_48k_plays_on_both_sides_unchanged() {
+        let input: Vec<f32> = (0..FRAME + 40).map(|i| i as f32 / 1000.0).collect();
+        let mut out = Collect::new();
+        let mut stereo = Stereo::new(RATE).unwrap();
+        assert!(stereo.push(&input, 1, &mut out).unwrap());
+        assert!(stereo.finish(&mut out).unwrap());
+        assert_eq!(left(&out.samples), input);
+        assert_eq!(right(&out.samples), input);
+    }
+
+    #[test]
+    fn more_than_two_channels_keeps_front_left_and_right() {
+        // Three channels per frame: L, R, and a center that must be dropped.
+        let input: Vec<f32> = (0..FRAME).flat_map(|i| [i as f32, -(i as f32), 99.0]).collect();
+        let mut out = Collect::new();
+        let mut stereo = Stereo::new(RATE).unwrap();
+        stereo.push(&input, 3, &mut out).unwrap();
+        stereo.finish(&mut out).unwrap();
+        assert_eq!(out.samples.len(), FRAME * 2);
+        assert!(left(&out.samples).iter().enumerate().all(|(i, &s)| s == i as f32));
+        assert!(right(&out.samples).iter().enumerate().all(|(i, &s)| s == -(i as f32)));
+    }
+
+    #[test]
+    fn a_short_tail_waits_for_finish() {
+        let mut out = Collect::new();
+        let mut stereo = Stereo::new(RATE).unwrap();
+        stereo.push(&[0.5; 100], 1, &mut out).unwrap();
+        assert!(out.samples.is_empty(), "less than one frame is held back");
+        stereo.finish(&mut out).unwrap();
+        assert_eq!(out.samples.len(), 200, "finish flushes the tail");
+    }
+
+    #[test]
+    fn resampling_44_1k_keeps_length_and_pitch() {
+        let input_rate = 44_100;
+        let tone = 1_000.0_f32;
+        let input: Vec<f32> = (0..input_rate)
+            .map(|i| (2.0 * std::f32::consts::PI * tone * i as f32 / input_rate as f32).sin() * 0.5)
+            .collect();
+        let mut out = Collect::new();
+        let mut stereo = Stereo::new(input_rate).unwrap();
+        // Feed it in decoder-sized packets, like a real track.
+        for packet in input.chunks(1152) {
+            stereo.push(packet, 1, &mut out).unwrap();
+        }
+        stereo.finish(&mut out).unwrap();
+
+        let l = left(&out.samples);
+        // One second in, about one second out (plus at most a padded chunk).
+        assert!((47_000..=49_200).contains(&l.len()), "got {} frames", l.len());
+        // Pitch: count rising zero crossings over the steady middle half second.
+        let mid = &l[12_000..36_000];
+        let rising = mid.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        assert!((495..=505).contains(&rising), "expected ~500 cycles in 0.5 s, got {rising}");
+        assert_eq!(l, right(&out.samples));
+    }
+
+    #[test]
+    fn stops_when_the_sink_is_gone() {
+        let mut out = Collect { samples: Vec::new(), limit: FRAME * 2 };
+        let mut stereo = Stereo::new(RATE).unwrap();
+        assert!(!stereo.push(&vec![0.0; FRAME * 3], 1, &mut out).unwrap());
     }
 }
